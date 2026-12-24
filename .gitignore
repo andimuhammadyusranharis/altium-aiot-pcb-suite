@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Altium temporary & preview files
+History/
+__Previews/
+Project Outputs for */
+*.PrjPcbStructure
+*.htm
+*.Lock
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

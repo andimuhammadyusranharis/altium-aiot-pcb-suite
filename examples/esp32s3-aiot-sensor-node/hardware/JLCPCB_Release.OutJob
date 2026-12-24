@@ -1,0 +1,27 @@
+[OutputGroup1]
+Name=Fabrication Outputs
+Description=JLCPCB 2-Layer Fabrication Package
+OutputType1=Gerber X2
+OutputName1=Gerber X2 Files
+OutputDocumentPath1=ESP32S3_SensorNode.PcbDoc
+OutputVariantName1=[No Variations]
+OutputEnabled1=1
+OutputType2=NC Drill
+OutputName2=NC Drill Files
+OutputDocumentPath2=ESP32S3_SensorNode.PcbDoc
+OutputVariantName2=[No Variations]
+OutputEnabled2=1
+
+[OutputGroup2]
+Name=Assembly Outputs
+Description=JLCPCB SMT Assembly BOM & CPL
+OutputType1=BOM_PartType
+OutputName1=Bill of Materials
+OutputDocumentPath1=ESP32S3_SensorNode.PrjPcb
+OutputVariantName1=[No Variations]
+OutputEnabled1=1
+OutputType2=Generates Pick and Place Files
+OutputName2=Generates Pick and Place Files
+OutputDocumentPath2=ESP32S3_SensorNode.PcbDoc
+OutputVariantName2=[No Variations]
+OutputEnabled2=1

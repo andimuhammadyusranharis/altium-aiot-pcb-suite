@@ -1,0 +1,37 @@
+[Design]
+Version=1.0
+HierarchyMode=0
+ChannelRoomNamingStyle=0
+OutputPath=Project Outputs for ESP32S3_SensorNode
+
+[Document1]
+DocumentPath=01_Power_USB.SchDoc
+AnnotationEnabled=1
+
+[Document2]
+DocumentPath=02_MCU_Sensors.SchDoc
+AnnotationEnabled=1
+
+[Document3]
+DocumentPath=ESP32S3_SensorNode.PcbDoc
+AnnotationEnabled=1
+
+[Document4]
+DocumentPath=JLCPCB_Release.OutJob
+AnnotationEnabled=1
+
+[Parameter1]
+Name=ProjectTitle
+Value=ESP32-S3 AIoT Environmental Sensor Node
+
+[Parameter2]
+Name=Author
+Value=Andi Muh. Yusran H
+
+[Parameter3]
+Name=Revision
+Value=v1.0
+
+[Parameter4]
+Name=TargetFab
+Value=JLCPCB 2-Layer Standard

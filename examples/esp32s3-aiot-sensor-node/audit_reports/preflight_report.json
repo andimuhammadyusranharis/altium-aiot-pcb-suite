@@ -1,0 +1,26 @@
+{
+  "project_name": "ESP32S3_SensorNode",
+  "passed": true,
+  "checks": [
+    {
+      "id": "project.documents_exist",
+      "status": "PASS",
+      "detail": "All 4 project documents found on disk."
+    },
+    {
+      "id": "schematic.designators_annotated",
+      "status": "PASS",
+      "detail": "All 12 components annotated."
+    },
+    {
+      "id": "schematic.footprints_assigned",
+      "status": "PASS",
+      "detail": "Every schematic component has an assigned footprint."
+    },
+    {
+      "id": "pcb.prototype_envelope.ESP32S3_SensorNode.PcbDoc",
+      "status": "PASS",
+      "detail": "Board 55.0x40.0 mm fits <=100x100 mm envelope."
+    }
+  ]
+}

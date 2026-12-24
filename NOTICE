@@ -1,0 +1,27 @@
+THIRD-PARTY NOTICES AND ATTRIBUTIONS
+====================================
+
+This project is an original clean-room implementation inspired by and compatible
+with open-source agentic EDA and CLI frameworks:
+
+1. HKUDS/CLI-Anything (https://github.com/HKUDS/CLI-Anything)
+   - License: Apache License 2.0
+   - Component used: `altium/agent-harness/cli_anything/altium/utils/repl_skin.py`
+     (copied unmodified from `cli-anything-plugin/repl_skin.py` in accordance with
+     CLI-Anything contribution guidelines) and the `cli_anything.*` harness layout.
+
+2. daishuge/pcb-skill (https://github.com/daishuge/pcb-skill)
+   - License: MIT License
+   - Architectural inspiration: 4-phase gated PCB workflow and progressive
+     skill reference disclosure.
+
+3. Keitark/pcba-design-skills (https://github.com/Keitark/pcba-design-skills)
+   - License: MIT License
+   - Architectural inspiration: Modular `.agents/skills/` lifecycle separation
+     and evidence-gated PCBA fabrication release structure.
+
+4. ChengminLi/AI-PCB-layout (https://github.com/ChengminLi/AI-PCB-layout)
+   - License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+   - Architectural inspiration: Human-in-the-loop review gates and power/signal
+     layout verification concepts (re-authored independently from official MCU
+     hardware design guidelines and IPC-2221).

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AltiumPCBGateReport",
+  "type": "object",
+  "required": ["gate_id", "passed", "project_path", "checks", "timestamp"],
+  "properties": {
+    "gate_id": { "type": "integer", "minimum": 1, "maximum": 4 },
+    "passed": { "type": "boolean" },
+    "project_path": { "type": "string" },
+    "timestamp": { "type": "string" },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "detail"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "type": "string", "enum": ["PASS", "WARN", "FAIL"] },
+          "detail": { "type": "string" }
+        }
+      }
+    }
+  }
+}
