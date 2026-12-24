@@ -1,8 +1,8 @@
 # `cli-anything-altium`
 
-Agent-native CLI harness for **Altium Designer** (`.PrjPcb`, `.OutJob`, `.SchDoc`, `.PcbDoc`, BOM extraction, DFM preflight, and `X2.EXE` AD24 discovery).
+Paket *Agent-Native CLI Harness* untuk **Altium Designer** (`.PrjPcb`, `.OutJob`, `.SchDoc`, `.PcbDoc`, ekstraksi BOM JLCPCB, *preflight check* DFM, serta pendeteksi engine `X2.EXE` AD24).
 
-## Quick Commands
+## Perintah Utama
 
 ```bash
 cli-anything-altium --json backend status

@@ -5,26 +5,27 @@
   <img src="https://img.shields.io/badge/Altium_Designer-AD18--AD24+-A5915F?logo=altiumdesigner&logoColor=white" alt="Altium Designer">
   <img src="https://img.shields.io/badge/CLI--Anything-Agent--Native-00CED1" alt="CLI-Anything">
   <img src="https://img.shields.io/badge/output-JSON_%2B_Stateful_REPL-blueviolet" alt="JSON + REPL">
+  <img src="https://img.shields.io/badge/tests-39_passing-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
 </p>
 
-> **Bridging AI Coding Agents and Industrial Electronic Design Automation (Altium Designer)**  
-> Combines a deterministic, agent-native **`cli-anything-altium`** harness with **4-Phase Evidence-Gated Embedded/AIoT PCB Design Skills** (ESP32 / STM32 / Sensor Nodes).
+> **Menjembatani AI Coding Agent dengan Perangkat Lunak Desain PCB Industri (Altium Designer)**  
+> Menggabungkan *command-line harness* deterministik **`cli-anything-altium`** (berstandar [`HKUDS/CLI-Anything`](https://github.com/HKUDS/CLI-Anything)) dengan **4-Phase Evidence-Gated Embedded/AIoT PCB Design Skills** (ESP32 / STM32 / Sensor Node).
 
 ---
 
-## 🎯 Overview
+## 🎯 Gambaran Umum
 
-Most open-source AI PCB design tools target text-based formats only, leaving **Altium Designer**—the industry standard in professional Embedded Systems—without a structured, deterministic CLI harness in the [`HKUDS/CLI-Anything`](https://github.com/HKUDS/CLI-Anything) ecosystem.
+Mayoritas *AI Agent Skill* desain PCB *open-source* saat ini hanya mendukung perangkat lunak berbasis file teks biasa, sehingga **Altium Designer**—standar utama industri *Embedded Systems*—belum memiliki antarmuka CLI deterministik yang ramah bagi AI Agent di ekosistem `CLI-Anything`.
 
-**Altium AIoT PCB Suite** solves this with a **Dual-Layer Architecture**:
-1. **⚡ Fast-Read Binary/INI Backend (`<50 ms`, No GUI Required):** Parses `.PrjPcb`, `.OutJob`, and OLE2 Compound Binary streams inside `.SchDoc` and `.PcbDoc` read-only via Python (`olefile`)—zero risk of binary corruption and 100% testable in CI without an Altium license.
-2. **🔧 Native `X2.EXE` Headless/Batch Engine (Phase 2):** Drives Altium Designer (`AD24`+) via generated DelphiScript (`.pas` / `.PrjScr`) for ERC/DRC compilation and manufacturing exports (Gerber X2, NC Drill, JLCPCB BOM & Pick-and-Place CPL, 3D STEP, Schematic PDF).
-3. **🛡️ 4-Phase Deterministic Gate Engine (`gates/`):** Separates LLM reasoning (`.agents/skills/`) from deterministic engineering verification (`exit_code == 0` + `gate_report.json`).
+**Altium AIoT PCB Suite** menjawab celah tersebut melalui **Arsitektur Dual-Layer**:
+1. **⚡ Fast-Read Binary/INI Backend (`<50 ms`, Tanpa Membuka GUI):** Membaca struktur `.PrjPcb`, `.OutJob`, serta *stream* biner **MS-CFB (OLE2)** di dalam `.SchDoc` dan `.PcbDoc` secara *read-only* menggunakan Python (`olefile`)—bebas risiko file *corrupt* dan 100% dapat diuji di server CI tanpa lisensi Altium.
+2. **🔧 Native `X2.EXE` Headless/Batch Engine (Fase 2):** Menggerakkan engine asli Altium Designer (`AD24`+) melalui skrip otomatis DelphiScript (`.pas` / `.PrjScr`) untuk kompilasi ERC/DRC serta ekspor paket manufaktur (Gerber X2, NC Drill, BOM & Pick-and-Place CPL JLCPCB, 3D STEP, dan PDF Skematik).
+3. **🛡️ 4-Phase Deterministic Gate Engine (`gates/`):** Memisahkan penalaran LLM (`.agents/skills/`) dari verifikasi *engineering* deterministik (`exit_code == 0` + `gate_report.json`).
 
 ---
 
-## 🏗️ System Architecture
+## 🏗️ Arsitektur Sistem
 
 ```mermaid
 flowchart TD
@@ -39,32 +40,52 @@ flowchart TD
 
 ---
 
-## 🚀 Quick Start (Phase 1 MVP)
+## ✨ Fitur Utama (Fase 1 MVP)
 
-### 1. Install `cli-anything-altium` (Editable Mode)
+* **Manajemen Proyek Stateful (`.PrjPcb` & `.OutJob`):** Membuat, membuka, menambah/menghapus dokumen, mengubah parameter proyek dengan riwayat *undo/redo* (`session undo` / `session redo`) dan *exclusive file locking*.
+* **Inspeksi Skematik Cepat (`.SchDoc` Biner OLE2 & ASCII):** Ekstraksi daftar komponen, pin, *power port* (`GND`, `+3V3`, `+5V`), *net label* (`I2C_SDA`, `I2C_SCL`), *footprint*, serta nomor komponen **LCSC / MPN**.
+* **Inspeksi Layout PCB & DFM (`.PcbDoc` Biner OLE2 & ASCII):** Membaca dimensi fisik board (`mm`), verifikasi batas ukuran prototipe (`≤ 100 × 100 mm`), susunan *copper layer*, koordinat *footprint*, aturan desain (*Design Rules*), hingga peringatan komponen SMD kecil (`<0603`) yang sulit disolder tangan.
+* **Konsolidasi & Ekspor BOM JLCPCB:** Menggabungkan komponen identik lintas *sheet* skematik, mendeteksi *designator* belum teranotasi (`?`) atau *footprint* kosong, dan mengekspor CSV 4 kolom standar perakitan **JLCPCB**.
+* **Agent-Native Output (`--json`) & Interactive REPL:** Mendukung output JSON terstruktur untuk AI Agent sekaligus mode terminal interaktif menggunakan `ReplSkin`.
+
+---
+
+## 🚀 Panduan Cepat (*Quick Start*)
+
+### 1. Instalasi `cli-anything-altium` (Mode Editable)
 
 ```powershell
 cd altium/agent-harness
 python -m pip install -e ".[dev]"
 ```
 
-### 2. Inspect Altium Projects, Schematics, PCBs & Extract BOM
+### 2. Contoh Penggunaan CLI & Mode REPL
 
 ```powershell
-# Interactive Stateful REPL (with undo/redo & command history)
+# Masuk ke mode interaktif Stateful REPL (ketik `help` atau `quit`)
 cli-anything-altium
 
-# Machine-readable JSON output for AI Agents
-cli-anything-altium --json --project path/to/Board.PrjPcb project info
-cli-anything-altium --json schematic list-components path/to/MCU.SchDoc
-cli-anything-altium --json schematic list-nets path/to/MCU.SchDoc
-cli-anything-altium --json pcb board-info path/to/Layout.PcbDoc
-cli-anything-altium --json pcb list-footprints path/to/Layout.PcbDoc
-cli-anything-altium --json --project path/to/Board.PrjPcb bom extract
+# Cek status deteksi instalasi lokal Altium Designer (X2.EXE)
 cli-anything-altium --json backend status
+
+# Inspeksi proyek, skematik, layout PCB, preflight DFM, dan ekspor BOM
+cli-anything-altium --json --project path/ke/Board.PrjPcb project info
+cli-anything-altium --json schematic list-components path/ke/MCU.SchDoc
+cli-anything-altium --json schematic list-nets path/ke/MCU.SchDoc
+cli-anything-altium --json pcb board-info path/ke/Layout.PcbDoc
+cli-anything-altium --json pcb list-footprints path/ke/Layout.PcbDoc
+cli-anything-altium --json --project path/ke/Board.PrjPcb verify preflight
+cli-anything-altium --json --project path/ke/Board.PrjPcb bom export-jlcpcb -o BOM_JLCPCB.csv
 ```
 
-### 3. Run Unit Test Suite (No Altium Installation Required)
+### 3. Menjalankan Contoh Proyek (`ESP32-S3 AIoT Sensor Node`)
+
+```powershell
+python examples/esp32s3-aiot-sensor-node/build_demo_project.py
+cli-anything-altium --json -p examples/esp32s3-aiot-sensor-node/hardware/ESP32S3_SensorNode.PrjPcb verify preflight
+```
+
+### 4. Menjalankan Pengujian Otomatis (`pytest`)
 
 ```powershell
 cd altium/agent-harness
@@ -73,30 +94,30 @@ python -m pytest -v
 
 ---
 
-## 📂 Repository Structure
+## 📂 Struktur Direktori Repositori
 
 ```text
 altium-aiot-pcb-suite/
 ├── .agents/skills/              # 4-Phase Modular Embedded/AIoT PCB Agent Skills
-├── skills/cli-anything-altium/  # Canonical CLI-Anything SKILL.md for agent discovery
-├── altium/agent-harness/        # 100% HKUDS/CLI-Anything compatible Python CLI package
-├── gates/                       # Deterministic Python phase-gate evaluators (Phase 3)
-├── dashboard/                   # Visual HTML/JS DFM & BOM Audit Viewer (Phase 4)
-├── examples/                    # End-to-end ESP32-S3 AIoT Sensor Node case study
-└── docs/                        # Deep-dive architecture & upstream PR checklist
+├── skills/cli-anything-altium/  # SKILL.md kanonik untuk penemuan otomatis oleh AI Agent
+├── altium/agent-harness/        # Paket Python CLI (100% kompatibel dengan HKUDS/CLI-Anything)
+├── gates/                       # Evaluator gerbang verifikasi deterministik (Fase 3)
+├── dashboard/                   # Web UI Viewer untuk laporan audit DFM & BOM (Fase 4)
+├── examples/                    # Studi kasus end-to-end board ESP32-S3 AIoT Sensor Node
+└── docs/                        # Dokumentasi arsitektur mendalam & checklist PR upstream
 ```
 
 ---
 
-## 🗺️ Roadmap
+## 🗺️ Peta Jalan Pengembangan (*Roadmap*)
 
-- [x] **Phase 1 (MVP):** Repository scaffold, OLE2/ASCII Fast-Read Backend (`.PrjPcb`, `.OutJob`, `.SchDoc`, `.PcbDoc`), BOM extractor, Click CLI (`--json`), Stateful REPL (`ReplSkin`), `SKILL.md`, and 30+ CI-ready unit tests.
-- [ ] **Phase 2:** Native `X2.EXE` DelphiScript batch bridge for ERC/DRC verification & Gerber/NC Drill/BOM/CPL manufacturing exports.
-- [ ] **Phase 3:** 4-Phase Embedded AIoT PCB-Skills (`.agents/skills/`) + Deterministic Gate Toolkit (`gates/gate_runner.py`).
-- [ ] **Phase 4:** ESP32-S3 AIoT Sensor Node reference hardware, interactive Web DFM Audit Dashboard, and upstream PR to `HKUDS/CLI-Anything`.
+- [x] **Fase 1 (MVP):** Struktur repositori, *Fast-Read OLE2/ASCII Backend* (`.PrjPcb`, `.OutJob`, `.SchDoc`, `.PcbDoc`), ekstraktor BOM JLCPCB, *preflight DFM*, Click CLI (`--json`), Stateful REPL (`ReplSkin`), `SKILL.md`, contoh proyek ESP32-S3, dan 39 pengujian otomatis `pytest`.
+- [ ] **Fase 2:** Jembatan *batch* DelphiScript `X2.EXE` Altium Designer untuk eksekusi ERC/DRC & ekspor manufaktur (Gerber X2, NC Drill, Pick-and-Place CPL, PDF Skematik).
+- [ ] **Fase 3:** Aturan penuh 4-Phase Embedded AIoT PCB-Skills (`.agents/skills/`) + Deterministic Gate Toolkit (`gates/gate_runner.py`).
+- [ ] **Fase 4:** Desain referensi hardware penuh ESP32-S3 AIoT Sensor Node, Web DFM Audit Dashboard interaktif, dan *Pull Request* ke `HKUDS/CLI-Anything`.
 
 ---
 
-## 📜 License & Attribution
+## 📜 Lisensi & Atribusi
 
-Released under the [MIT License](LICENSE). See [NOTICE](NOTICE) for third-party architectural attributions (`HKUDS/CLI-Anything`, `daishuge/pcb-skill`, `Keitark/pcba-design-skills`, and `ChengminLi/AI-PCB-layout`).
+Dirilis di bawah [MIT License](LICENSE). Lihat file [NOTICE](NOTICE) untuk daftar atribusi dan inspirasi arsitektur proyek *open-source* terkait (`HKUDS/CLI-Anything`, `daishuge/pcb-skill`, `Keitark/pcba-design-skills`, dan `ChengminLi/AI-PCB-layout`).

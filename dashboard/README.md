@@ -1,4 +1,5 @@
-# Web DFM & BOM Audit Dashboard (Phase 4)
+# Dashboard Audit DFM & BOM Berbasis Web (Fase 4)
 
-This module renders `gate_report.json` and `bom extract --json` outputs into an
-interactive standalone HTML/JS dashboard for human-in-the-loop sign-off.
+Modul ini mengubah keluaran `gate_report.json` dan `bom extract --json` menjadi
+halaman antarmuka HTML/JS interaktif untuk peninjauan akhir (*human-in-the-loop sign-off*)
+sebelum papan PCB dikirim ke pabrikasi.
