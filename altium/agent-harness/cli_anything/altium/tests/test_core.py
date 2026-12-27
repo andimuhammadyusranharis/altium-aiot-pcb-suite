@@ -22,7 +22,7 @@ from cli_anything.altium.core import schematic as schematic_mod
 from cli_anything.altium.core import verify as verify_mod
 from cli_anything.altium.core.session import Session
 from cli_anything.altium.tests.ole_builder import pack_altium_blocks, write_ole2_file
-from cli_anything.altium.utils import altium_backend, ole_reader
+from cli_anything.altium.utils import altium_backend, delphiscript_gen, ole_reader
 
 
 # ── Shared Fixtures ───────────────────────────────────────────────────
@@ -555,3 +555,498 @@ def test_cli_backend_status_json() -> None:
     assert res.exit_code == 0
     payload = json.loads(res.output)
     assert payload["fast_read_ole2_ready"] is True
+
+
+# ── 7. Phase 2: DelphiScript & OutJob Codegen Tests (7 tests) ─────────
+
+
+def test_escape_pascal_string_quotes_and_long_chunking() -> None:
+    assert delphiscript_gen.escape_pascal_string("") == "''"
+    assert delphiscript_gen.escape_pascal_string("Andi's Board") == "'Andi''s Board'"
+
+    long_path = "C:\\" + ("VeryLongFolderName\\" * 12) + "Board.PrjPcb"
+    expr = delphiscript_gen.escape_pascal_string(long_path)
+    assert " + " in expr
+    # Reconstruct string by evaluating the literal segments
+    segments = [seg.strip()[1:-1].replace("''", "'") for seg in expr.split(" + ")]
+    assert "".join(segments) == long_path
+
+
+def test_generate_prjscr_content() -> None:
+    prjscr_text = delphiscript_gen.generate_prjscr_content("AltiumDrcBatch.pas")
+    sections = dict(project_mod.parse_ini_sections(prjscr_text))
+    assert dict(sections["Design"])["Version"] == "1.0"
+    assert dict(sections["Document1"])["DocumentPath"] == "AltiumDrcBatch.pas"
+
+
+def test_render_erc_compile_pas_auto_close_vs_keep_open(tmp_path: Path) -> None:
+    prj = tmp_path / "Node.PrjPcb"
+    out = tmp_path / "erc.json"
+    pas_keep = delphiscript_gen.render_erc_compile_pas(str(prj), str(out), auto_close=False)
+    assert "Procedure RunBatchERC;" in pas_keep
+    assert "Project.DM_Compile" in pas_keep
+    assert "TerminateWithExitCode(0);" not in pas_keep
+
+    pas_close = delphiscript_gen.render_erc_compile_pas(str(prj), str(out), auto_close=True)
+    assert "TerminateWithExitCode(0);" in pas_close
+
+
+def test_render_drc_batch_pas_contains_violation_iterator(tmp_path: Path) -> None:
+    pas = delphiscript_gen.render_drc_batch_pas(
+        str(tmp_path / "drc.json"),
+        project_path=str(tmp_path / "Node.PrjPcb"),
+        pcb_path=str(tmp_path / "Node.PcbDoc"),
+        auto_close=False,
+    )
+    assert "Procedure RunBatchDRC;" in pas
+    assert "RunProcess('PCB:RunDesignRuleCheck');" in pas
+    assert "eViolationObject" in pas
+
+
+def test_render_outjob_batch_pas_generate_and_publish_pdf(tmp_path: Path) -> None:
+    pas_gen = delphiscript_gen.render_outjob_batch_pas(
+        str(tmp_path / "Node.PrjPcb"),
+        str(tmp_path / "Fab.OutJob"),
+        str(tmp_path / "out.json"),
+        run_generate_files=True,
+        run_publish_pdf=False,
+    )
+    assert "WorkspaceManager:GenerateReport" in pas_gen
+    assert "PublishToPDF" not in pas_gen
+
+    pas_pdf = delphiscript_gen.render_outjob_batch_pas(
+        str(tmp_path / "Node.PrjPcb"),
+        str(tmp_path / "Pdf.OutJob"),
+        str(tmp_path / "pdf.json"),
+        run_generate_files=False,
+        run_publish_pdf=True,
+    )
+    assert "PublishToPDF" in pas_pdf
+    assert "WorkspaceManager:Print" in pas_pdf
+
+
+def test_generate_standard_outjob_gerber_drill_and_pdf(tmp_path: Path) -> None:
+    oj_text = delphiscript_gen.generate_standard_outjob(
+        pcb_doc_name="ESP32.PcbDoc",
+        project_doc_name="ESP32.PrjPcb",
+        enable_gerber=True,
+        enable_drill=True,
+        enable_pickplace=True,
+        enable_bom=True,
+        enable_pdf_schematic=True,
+    )
+    oj_file = tmp_path / "Generated.OutJob"
+    oj_file.write_text(oj_text, encoding="utf-8")
+    parsed = project_mod.parse_outjob(oj_file)
+    assert parsed["total_outputs"] == 5
+    types = {o["type"] for o in parsed["outputs"]}
+    assert "Gerber X2" in types
+    assert "NC Drill" in types
+    assert "Schematic Print" in types
+
+
+def test_write_script_bundle_creates_prjscr_pas_and_extras(tmp_path: Path) -> None:
+    bundle = delphiscript_gen.write_script_bundle(
+        tmp_path / "bundle",
+        unit_name="BatchUnit",
+        proc_name="RunJob",
+        pas_source="Procedure RunJob;\nBegin\nEnd;\n",
+        extra_files={"Auto.OutJob": "[OutputJobFile]\nVersion=1.0\n"},
+    )
+    assert Path(bundle["prjscr_path"]).is_file()
+    assert Path(bundle["pas_path"]).is_file()
+    assert Path(bundle["extra_files"]["Auto.OutJob"]).is_file()
+
+
+# ── 8. Phase 2: CPL Export, Gerber ZIP, ERC/DRC & Simulated X2 (11 tests)
+
+
+def test_export_jlcpcb_cpl_csv_top_bottom_and_rotation_offsets(
+    tmp_path: Path, sample_ole_pcbdoc: Path
+) -> None:
+    cpl_csv = tmp_path / "CPL_JLCPCB.csv"
+    res = export_mod.export_jlcpcb_cpl_csv(
+        sample_ole_pcbdoc,
+        cpl_csv,
+        rotation_offsets={"R_0402": 270.0},
+        exclude_designators={"C1"},
+    )
+    assert res["exported"] is True
+    assert res["component_count"] == 2
+    assert res["rotation_corrected_count"] == 1
+
+    with cpl_csv.open("r", encoding="utf-8") as handle:
+        rows = list(csv.reader(handle))
+    assert rows[0] == ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"]
+    by_des = {r[0]: r for r in rows[1:]}
+    assert "C1" not in by_des
+    assert by_des["U1"] == ["U1", "25.000mm", "22.500mm", "Top", "90"]
+    # R9 base rotation 180 + 270 offset = 450 % 360 = 90 on Bottom layer
+    assert by_des["R9"] == ["R9", "15.000mm", "10.000mm", "Bottom", "90"]
+
+
+def test_package_fabrication_zip_collects_gerbers_and_drills(tmp_path: Path) -> None:
+    fab = tmp_path / "Fabrication Outputs"
+    fab.mkdir()
+    (fab / "Node.GTL").write_text("G04*%\n", encoding="utf-8")
+    (fab / "Node.GBL").write_text("G04*%\n", encoding="utf-8")
+    (fab / "Node.GKO").write_text("G04*%\n", encoding="utf-8")
+    (fab / "Node.DRL").write_text("M48\n", encoding="utf-8")
+    (fab / "ignore_notes.md").write_text("# Not a gerber", encoding="utf-8")
+
+    out_zip = tmp_path / "Release.zip"
+    res = export_mod.package_fabrication_zip(fab, out_zip)
+    assert res["packaged"] is True
+    assert res["file_count"] == 4
+    assert "ignore_notes.md" not in res["files"]
+    assert out_zip.is_file()
+
+
+def test_package_fabrication_zip_empty_dir_raises(tmp_path: Path) -> None:
+    empty_dir = tmp_path / "EmptyOut"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="No Gerber or NC Drill"):
+        export_mod.package_fabrication_zip(empty_dir, tmp_path / "Out.zip")
+
+
+def test_classify_erc_messages_errors_warnings_infos() -> None:
+    msgs = [
+        {"index": 0, "class": "Error", "text": "Duplicate Component Designator U1"},
+        {"index": 1, "class": "Warning", "text": "Net I2C_SDA has no driving source"},
+        {"index": 2, "class": "Info", "text": "Compile successful"},
+    ]
+    summary = verify_mod.classify_erc_messages(msgs)
+    assert summary["error_count"] == 1
+    assert summary["warning_count"] == 1
+    assert summary["info_count"] == 1
+
+
+def test_run_erc_emit_script_only_bundle(tmp_path: Path, sample_workspace: Path) -> None:
+    bundle_dir = tmp_path / "erc_scripts"
+    res = verify_mod.run_erc(
+        sample_workspace,
+        emit_script_dir=bundle_dir,
+        emit_script_only=True,
+        auto_close=True,
+    )
+    assert res["mode"] == "script-bundle-only"
+    assert res["job"] == "erc"
+    assert Path(res["bundle"]["prjscr_path"]).is_file()
+    assert Path(res["bundle"]["pas_path"]).is_file()
+
+
+def test_run_drc_emit_script_only_resolves_pcb_from_project(
+    tmp_path: Path, sample_workspace: Path
+) -> None:
+    bundle_dir = tmp_path / "drc_scripts"
+    res = verify_mod.run_drc(
+        sample_workspace,
+        emit_script_dir=bundle_dir,
+        emit_script_only=True,
+        auto_close=False,
+    )
+    assert res["mode"] == "script-bundle-only"
+    assert res["pcb_path"].endswith("ESP32_Sensor.PcbDoc")
+    assert Path(res["bundle"]["pas_path"]).is_file()
+
+
+def test_run_outjob_export_gerber_and_pdf_emit_script_only(
+    tmp_path: Path, sample_workspace: Path
+) -> None:
+    gerber_res = export_mod.run_outjob_export(
+        sample_workspace,
+        preset="gerber",
+        emit_script_dir=tmp_path / "gerber_scripts",
+        emit_script_only=True,
+    )
+    assert gerber_res["preset"] == "gerber"
+    assert gerber_res["run_generate_files"] is True
+    assert gerber_res["run_publish_pdf"] is False
+    assert Path(gerber_res["outjob_path"]).is_file()
+
+    pdf_res = export_mod.run_outjob_export(
+        sample_workspace,
+        preset="pdf-schematic",
+        emit_script_dir=tmp_path / "pdf_scripts",
+        emit_script_only=True,
+    )
+    assert pdf_res["preset"] == "pdf-schematic"
+    assert pdf_res["run_generate_files"] is False
+    assert pdf_res["run_publish_pdf"] is True
+
+
+class _DummyCompletedPopen:
+    def __init__(self) -> None:
+        self.returncode = 0
+
+    def poll(self) -> int:
+        return 0
+
+    def communicate(self) -> tuple[str, str]:
+        return ("", "")
+
+    def terminate(self) -> None:
+        pass
+
+
+def test_run_erc_with_simulated_x2_runner(
+    tmp_path: Path, sample_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_exe = tmp_path / "AD24" / "X2.EXE"
+    fake_exe.parent.mkdir()
+    fake_exe.write_bytes(b"MZ")
+
+    bundle_dir = tmp_path / "erc_live"
+
+    def _fake_popen(argv, **kwargs):
+        result_file = bundle_dir / "erc_result.json"
+        result_file.write_text(
+            json.dumps(
+                {
+                    "completed": True,
+                    "job": "erc",
+                    "compiled": True,
+                    "message_count": 1,
+                    "messages": [
+                        {"index": 0, "class": "Warning", "text": "Unconnected pin U1-3"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return _DummyCompletedPopen()
+
+    monkeypatch.setattr(altium_backend, "is_altium_process_running", lambda: True)
+    monkeypatch.setattr(altium_backend.subprocess, "Popen", _fake_popen)
+
+    res = verify_mod.run_erc(
+        sample_workspace,
+        emit_script_dir=bundle_dir,
+        explicit_exe=str(fake_exe),
+        timeout_sec=5.0,
+    )
+    assert res["passed"] is True
+    assert res["error_count"] == 0
+    assert res["warning_count"] == 1
+    assert res["execution_mode"] == "attached-instance"
+
+
+def test_run_drc_with_simulated_x2_runner_merges_rpt_report(
+    tmp_path: Path, sample_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_exe = tmp_path / "AD24" / "X2.EXE"
+    fake_exe.parent.mkdir(exist_ok=True)
+    fake_exe.write_bytes(b"MZ")
+
+    bundle_dir = tmp_path / "drc_live"
+
+    def _fake_popen(argv, **kwargs):
+        rpt = sample_workspace.parent / "Design Rule Check - ESP32_Sensor.rpt"
+        rpt.write_text(
+            "Design Rule Verification Report\n"
+            "Clearance Constraint Rule (Gap=0.152mm)    2\n"
+            "Violations Found : 2\n",
+            encoding="utf-8",
+        )
+        (bundle_dir / "drc_result.json").write_text(
+            json.dumps(
+                {
+                    "completed": True,
+                    "job": "drc",
+                    "total_violations": 2,
+                    "passed": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return _DummyCompletedPopen()
+
+    monkeypatch.setattr(altium_backend, "is_altium_process_running", lambda: False)
+    monkeypatch.setattr(altium_backend.subprocess, "Popen", _fake_popen)
+
+    res = verify_mod.run_drc(
+        sample_workspace,
+        emit_script_dir=bundle_dir,
+        explicit_exe=str(fake_exe),
+        timeout_sec=5.0,
+    )
+    assert res["passed"] is False
+    assert res["total_violations"] == 2
+    assert res["execution_mode"] == "cold-start"
+    assert len(res["rule_summaries"]) == 1
+
+
+def test_run_outjob_gerber_with_simulated_x2_and_zip_packaging(
+    tmp_path: Path, sample_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_exe = tmp_path / "AD24" / "X2.EXE"
+    fake_exe.parent.mkdir(exist_ok=True)
+    fake_exe.write_bytes(b"MZ")
+
+    bundle_dir = tmp_path / "gerber_live"
+    zip_out = tmp_path / "JLCPCB_Gerbers.zip"
+
+    def _fake_popen(argv, **kwargs):
+        fab_dir = sample_workspace.parent / "Fabrication Outputs"
+        fab_dir.mkdir(exist_ok=True)
+        (fab_dir / "ESP32_Sensor.GTL").write_text("G04*%\n", encoding="utf-8")
+        (fab_dir / "ESP32_Sensor.DRL").write_text("M48\n", encoding="utf-8")
+        (bundle_dir / "export_gerber_result.json").write_text(
+            json.dumps({"completed": True, "job": "outjob", "executed": True}),
+            encoding="utf-8",
+        )
+        return _DummyCompletedPopen()
+
+    monkeypatch.setattr(altium_backend, "is_altium_process_running", lambda: True)
+    monkeypatch.setattr(altium_backend.subprocess, "Popen", _fake_popen)
+
+    res = export_mod.run_outjob_export(
+        sample_workspace,
+        preset="gerber",
+        zip_output_path=zip_out,
+        emit_script_dir=bundle_dir,
+        explicit_exe=str(fake_exe),
+        timeout_sec=5.0,
+    )
+    assert res["executed"] is True
+    assert res["zip_package"]["packaged"] is True
+    assert res["zip_package"]["file_count"] == 2
+    assert zip_out.is_file()
+
+
+def test_execute_batch_job_timeout_raises_clean_runtime_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_exe = tmp_path / "AD24" / "X2.EXE"
+    fake_exe.parent.mkdir(exist_ok=True)
+    fake_exe.write_bytes(b"MZ")
+    prjscr = tmp_path / "NoOutput.PrjScr"
+    prjscr.write_text("[Design]\nVersion=1.0\n", encoding="utf-8")
+
+    monkeypatch.setattr(altium_backend, "is_altium_process_running", lambda: False)
+    monkeypatch.setattr(altium_backend.subprocess, "Popen", lambda *a, **kw: _DummyCompletedPopen())
+
+    with pytest.raises(RuntimeError, match="did not produce"):
+        altium_backend.execute_batch_job(
+            prjscr,
+            proc_name="RunMissing",
+            result_json_path=tmp_path / "never_written.json",
+            timeout_sec=1.0,
+            poll_interval_sec=0.05,
+            explicit_exe=str(fake_exe),
+        )
+
+
+# ── 9. Phase 2: Click CLI `--json` Subcommand Tests (4 tests) ─────────
+
+
+def test_cli_export_cpl_jlcpcb_with_offset_json(
+    tmp_path: Path, sample_workspace: Path
+) -> None:
+    runner = CliRunner()
+    out_cpl = tmp_path / "CPL_Out.csv"
+    res = runner.invoke(
+        cli,
+        [
+            "--json",
+            "--project",
+            str(sample_workspace),
+            "export",
+            "cpl-jlcpcb",
+            "-o",
+            str(out_cpl),
+            "--offset",
+            "R_0402=180",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload["exported"] is True
+    assert payload["component_count"] == 3
+    assert payload["rotation_corrected_count"] == 1
+
+
+def test_cli_verify_erc_and_drc_emit_script_only_json(
+    tmp_path: Path, sample_workspace: Path
+) -> None:
+    runner = CliRunner()
+    res_erc = runner.invoke(
+        cli,
+        [
+            "--json",
+            "--project",
+            str(sample_workspace),
+            "verify",
+            "erc",
+            "--script-dir",
+            str(tmp_path / "erc_cli"),
+            "--emit-script-only",
+        ],
+    )
+    assert res_erc.exit_code == 0, res_erc.output
+    assert json.loads(res_erc.output)["mode"] == "script-bundle-only"
+
+    res_drc = runner.invoke(
+        cli,
+        [
+            "--json",
+            "--project",
+            str(sample_workspace),
+            "verify",
+            "drc",
+            "--script-dir",
+            str(tmp_path / "drc_cli"),
+            "--emit-script-only",
+        ],
+    )
+    assert res_drc.exit_code == 0, res_drc.output
+    assert json.loads(res_drc.output)["job"] == "drc"
+
+
+def test_cli_export_gerber_and_pdf_emit_script_only_json(
+    tmp_path: Path, sample_workspace: Path
+) -> None:
+    runner = CliRunner()
+    res_gerber = runner.invoke(
+        cli,
+        [
+            "--json",
+            "--project",
+            str(sample_workspace),
+            "export",
+            "gerber",
+            "--script-dir",
+            str(tmp_path / "gerber_cli"),
+            "--emit-script-only",
+        ],
+    )
+    assert res_gerber.exit_code == 0, res_gerber.output
+    assert json.loads(res_gerber.output)["preset"] == "gerber"
+
+    res_pdf = runner.invoke(
+        cli,
+        [
+            "--json",
+            "--project",
+            str(sample_workspace),
+            "export",
+            "pdf-schematic",
+            "--script-dir",
+            str(tmp_path / "pdf_cli"),
+            "--emit-script-only",
+        ],
+    )
+    assert res_pdf.exit_code == 0, res_pdf.output
+    assert json.loads(res_pdf.output)["run_publish_pdf"] is True
+
+
+def test_cli_export_zip_gerbers_json(tmp_path: Path) -> None:
+    runner = CliRunner()
+    src = tmp_path / "raw_gerbers"
+    src.mkdir()
+    (src / "Top.GTL").write_text("G04*%\n", encoding="utf-8")
+    out_zip = tmp_path / "Out.zip"
+
+    res = runner.invoke(cli, ["--json", "export", "zip-gerbers", str(src), "-o", str(out_zip)])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["file_count"] == 1

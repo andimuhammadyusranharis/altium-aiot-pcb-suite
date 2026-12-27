@@ -1,8 +1,10 @@
 """cli-anything-altium: Agent-native CLI harness for Altium Designer.
 
-Provides fast read-only OLE2/ASCII inspection of `.SchDoc` and `.PcbDoc` files,
-stateful `.PrjPcb` / `.OutJob` management with undo/redo, JLCPCB BOM extraction,
-preflight DFM checks, and Altium Designer (`X2.EXE`) backend discovery.
+Provides:
+- Fast read-only OLE2/ASCII inspection of `.SchDoc` and `.PcbDoc` (`<50 ms`)
+- Stateful `.PrjPcb` / `.OutJob` management with undo/redo & file locking
+- Direct JLCPCB BOM & Pick-and-Place (CPL) CSV extraction
+- Native `X2.EXE` DelphiScript batch bridge for ERC, DRC, Gerber X2, NC Drill & PDF exports
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import json
 import os
 import shlex
 import sys
+from pathlib import Path
 from typing import Any
 
 import click
@@ -112,9 +115,17 @@ def handle_error(func):
 
 def require_project() -> Session:
     session = get_session()
-    if session.project is None:
+    if session.project is None or not session.project_path:
         raise RuntimeError("no project is open; pass --project PATH.PrjPcb or run `project open PATH`")
     return session
+
+
+def _resolve_project_file(explicit_project: str | None = None) -> str:
+    if explicit_project:
+        return str(Path(explicit_project).resolve())
+    session = require_project()
+    assert session.project_path is not None
+    return session.project_path
 
 
 def _resolve_schematic_targets(explicit_paths: tuple[str, ...]) -> list[str]:
@@ -127,6 +138,31 @@ def _resolve_schematic_targets(explicit_paths: tuple[str, ...]) -> list[str]:
     if not resolved:
         raise ValueError("No existing .SchDoc files found in open project")
     return resolved
+
+
+def _resolve_pcb_target(explicit_pcb: str | None) -> str:
+    if explicit_pcb:
+        return str(Path(explicit_pcb).resolve())
+    session = require_project()
+    assert session.project is not None
+    docs = project_mod.list_documents(session.project, kind="pcb")
+    for doc in docs:
+        if doc["exists"] and doc["resolved_path"]:
+            return str(doc["resolved_path"])
+    raise ValueError("No existing .PcbDoc file found in open project; pass PCB_PATH explicitly")
+
+
+def _parse_rotation_offsets(raw_offsets: tuple[str, ...]) -> dict[str, float]:
+    offsets: dict[str, float] = {}
+    for item in raw_offsets:
+        if "=" not in item:
+            raise ValueError(f"Invalid --offset '{item}'; expected PATTERN=DEGREES (e.g. SOT-223=180)")
+        pat, deg_str = item.split("=", 1)
+        pat = pat.strip()
+        if not pat:
+            raise ValueError(f"Empty footprint pattern in --offset '{item}'")
+        offsets[pat] = float(deg_str.strip())
+    return offsets
 
 
 @click.group(invoke_without_command=True)
@@ -142,7 +178,7 @@ def cli(
     session_id: str | None,
     dry_run: bool,
 ) -> None:
-    """Altium Designer CLI harness for .PrjPcb, .SchDoc, .PcbDoc, BOM, and DFM audits.
+    """Altium Designer CLI harness for .PrjPcb, .SchDoc, .PcbDoc, ERC/DRC, and fabrication exports.
 
     Run without a subcommand to enter the interactive REPL.
     """
@@ -202,9 +238,13 @@ def repl(ctx: click.Context, project_path: str | None) -> None:
         "pcb list-rules Layout.PcbDoc": "List PCB design rules (clearance, width, etc.)",
         "bom extract": "Aggregate BOM & sourcing warnings from schematics",
         "bom export-jlcpcb -o BOM.csv": "Export consolidated BOM in 4-column JLCPCB CSV format",
+        "export cpl-jlcpcb -o CPL.csv": "Direct (<50ms) JLCPCB Pick-and-Place CPL CSV export",
+        "export gerber --zip Gerbers.zip": "Batch export Gerber X2 + NC Drill via X2.EXE",
+        "export pdf-schematic": "Batch export Schematic PDF via X2.EXE OutJob",
         "verify preflight": "Run Fast-Read DFM & annotation preflight checks",
+        "verify erc / verify drc": "Run native Altium ERC compile or PCB DRC via X2.EXE",
         "session undo / redo": "Undo or redo .PrjPcb mutations",
-        "backend status": "Check local Altium Designer (X2.EXE) availability",
+        "backend status": "Check local Altium Designer (X2.EXE) & running instance",
         "help": "Show this help",
         "quit / exit": "Exit REPL",
     }
@@ -471,12 +511,12 @@ def bom_export_jlcpcb(output_path: str, schematics: tuple[str, ...]) -> None:
     output(res, f"Exported JLCPCB BOM CSV: {res['path']}")
 
 
-# ── Verify command group ──────────────────────────────────────────────
+# ── Verify command group (Phase 1 Preflight + Phase 2 Native ERC/DRC) ─
 
 
 @cli.group()
 def verify() -> None:
-    """Preflight DFM checks and Altium DRC report parsing."""
+    """Preflight DFM checks, native `X2.EXE` ERC/DRC batch runner, and `.rpt` parser."""
 
 
 @verify.command("preflight")
@@ -494,6 +534,185 @@ def verify_preflight() -> None:
 def verify_parse_drc(report_path: str) -> None:
     """Parse an Altium Designer `.rpt` Design Rule Check report into JSON."""
     output(verify_mod.parse_drc_report(report_path))
+
+
+@verify.command("erc")
+@click.argument("project_file", required=False)
+@click.option("--script-dir", default=None, help="Directory to persist generated .PrjScr & .pas files.")
+@click.option("--emit-script-only", is_flag=True, help="Generate DelphiScript bundle without launching X2.EXE.")
+@click.option("--timeout", type=float, default=120.0, help="Timeout in seconds for X2.EXE batch completion.")
+@click.option("--auto-close/--keep-open", default=None, help="Close Altium on exit (defaults to auto-detect).")
+@click.option("--exe", "explicit_exe", default=None, help="Optional explicit path to X2.EXE.")
+@handle_error
+def verify_erc_cmd(
+    project_file: str | None,
+    script_dir: str | None,
+    emit_script_only: bool,
+    timeout: float,
+    auto_close: bool | None,
+    explicit_exe: str | None,
+) -> None:
+    """Compile `.PrjPcb` via `X2.EXE` DelphiScript (`DM_Compile`) and report ERC errors/warnings."""
+    prj_target = _resolve_project_file(project_file)
+    res = verify_mod.run_erc(
+        prj_target,
+        emit_script_dir=script_dir,
+        emit_script_only=emit_script_only,
+        timeout_sec=timeout,
+        auto_close=auto_close,
+        explicit_exe=explicit_exe,
+    )
+    output(res)
+
+
+@verify.command("drc")
+@click.argument("project_file", required=False)
+@click.option("--pcb", "pcb_file", default=None, help="Optional explicit .PcbDoc path.")
+@click.option("--script-dir", default=None, help="Directory to persist generated .PrjScr & .pas files.")
+@click.option("--emit-script-only", is_flag=True, help="Generate DelphiScript bundle without launching X2.EXE.")
+@click.option("--timeout", type=float, default=180.0, help="Timeout in seconds for X2.EXE batch completion.")
+@click.option("--auto-close/--keep-open", default=None, help="Close Altium on exit (defaults to auto-detect).")
+@click.option("--exe", "explicit_exe", default=None, help="Optional explicit path to X2.EXE.")
+@handle_error
+def verify_drc_cmd(
+    project_file: str | None,
+    pcb_file: str | None,
+    script_dir: str | None,
+    emit_script_only: bool,
+    timeout: float,
+    auto_close: bool | None,
+    explicit_exe: str | None,
+) -> None:
+    """Run PCB Design Rule Check (`PCB:RunDesignRuleCheck`) via `X2.EXE` DelphiScript."""
+    prj_target = _resolve_project_file(project_file)
+    res = verify_mod.run_drc(
+        prj_target,
+        pcb_path=pcb_file,
+        emit_script_dir=script_dir,
+        emit_script_only=emit_script_only,
+        timeout_sec=timeout,
+        auto_close=auto_close,
+        explicit_exe=explicit_exe,
+    )
+    output(res)
+
+
+# ── Export command group (Phase 2 Manufacturing & PDF Exporters) ──────
+
+
+@cli.group()
+def export() -> None:
+    """Export JLCPCB CPL Pick-and-Place, Gerber X2, NC Drill, OutJob batches, and Schematic PDFs."""
+
+
+@export.command("cpl-jlcpcb")
+@click.argument("pcb_file", required=False)
+@click.option("--output", "-o", "output_path", required=True, help="Output JLCPCB CPL CSV file path.")
+@click.option(
+    "--offset",
+    "offsets",
+    multiple=True,
+    help="Footprint rotation correction `PATTERN=DEG` (repeatable, e.g. `--offset SOT-223=180`).",
+)
+@click.option(
+    "--exclude",
+    "excluded",
+    multiple=True,
+    help="Designator(s) to exclude from CPL (repeatable, e.g. `--exclude TP1`).",
+)
+@handle_error
+def export_cpl_jlcpcb_cmd(
+    pcb_file: str | None,
+    output_path: str,
+    offsets: tuple[str, ...],
+    excluded: tuple[str, ...],
+) -> None:
+    """Directly export 5-column JLCPCB Pick-and-Place CPL CSV from `.PcbDoc` (`<50 ms`, no GUI)."""
+    pcb_target = _resolve_pcb_target(pcb_file)
+    rot_map = _parse_rotation_offsets(offsets)
+    res = export_mod.export_jlcpcb_cpl_csv(
+        pcb_target,
+        output_path,
+        rotation_offsets=rot_map or None,
+        exclude_designators=set(excluded) if excluded else None,
+    )
+    output(res, f"Exported JLCPCB CPL CSV: {res['path']}")
+
+
+@export.command("zip-gerbers")
+@click.argument("source_dir")
+@click.option("--output", "-o", "output_zip", required=True, help="Output .zip archive path.")
+@handle_error
+def export_zip_gerbers_cmd(source_dir: str, output_zip: str) -> None:
+    """Package Gerber & NC Drill outputs inside SOURCE_DIR into a manufacturing `.zip`."""
+    res = export_mod.package_fabrication_zip(source_dir, output_zip)
+    output(res, f"Packaged fabrication ZIP: {res['zip_path']}")
+
+
+def _register_outjob_preset_command(cmd_name: str, preset_key: str, help_text: str) -> None:
+    @export.command(cmd_name, help=help_text)
+    @click.argument("project_file", required=False)
+    @click.option("--outjob", "outjob_file", default=None, help="Explicit .OutJob path (for `outjob` preset).")
+    @click.option("--output-folder", default="Fabrication Outputs", help="Relative output folder inside project.")
+    @click.option("--zip", "zip_path", default=None, help="Optional .zip path to bundle generated Gerbers/Drills.")
+    @click.option("--script-dir", default=None, help="Directory to persist generated .PrjScr, .pas & .OutJob.")
+    @click.option("--emit-script-only", is_flag=True, help="Generate DelphiScript/OutJob bundle without launching X2.EXE.")
+    @click.option("--timeout", type=float, default=180.0, help="Timeout in seconds for X2.EXE batch completion.")
+    @click.option("--auto-close/--keep-open", default=None, help="Close Altium on exit (defaults to auto-detect).")
+    @click.option("--exe", "explicit_exe", default=None, help="Optional explicit path to X2.EXE.")
+    @handle_error
+    def _preset_cmd(
+        project_file: str | None,
+        outjob_file: str | None,
+        output_folder: str,
+        zip_path: str | None,
+        script_dir: str | None,
+        emit_script_only: bool,
+        timeout: float,
+        auto_close: bool | None,
+        explicit_exe: str | None,
+    ) -> None:
+        prj_target = _resolve_project_file(project_file)
+        res = export_mod.run_outjob_export(
+            prj_target,
+            preset=preset_key,
+            outjob_path=outjob_file,
+            output_folder_rel=output_folder,
+            zip_output_path=zip_path,
+            emit_script_dir=script_dir,
+            emit_script_only=emit_script_only,
+            timeout_sec=timeout,
+            auto_close=auto_close,
+            explicit_exe=explicit_exe,
+        )
+        output(res)
+
+
+_register_outjob_preset_command(
+    "outjob",
+    "outjob",
+    "Execute an existing Altium `.OutJob` file via `X2.EXE` batch DelphiScript.",
+)
+_register_outjob_preset_command(
+    "gerber",
+    "gerber",
+    "Auto-configure `.OutJob` and batch export Gerber X2 + NC Drill via `X2.EXE`.",
+)
+_register_outjob_preset_command(
+    "drill",
+    "drill",
+    "Auto-configure `.OutJob` and batch export NC Drill files via `X2.EXE`.",
+)
+_register_outjob_preset_command(
+    "pickplace",
+    "pickplace",
+    "Auto-configure `.OutJob` and batch export native Altium Pick-and-Place via `X2.EXE`.",
+)
+_register_outjob_preset_command(
+    "pdf-schematic",
+    "pdf-schematic",
+    "Auto-configure `.OutJob` and publish Schematic Prints to PDF via `X2.EXE`.",
+)
 
 
 # ── Session command group ─────────────────────────────────────────────
@@ -547,7 +766,7 @@ def backend() -> None:
 @click.option("--exe", "explicit_exe", default=None, help="Optional explicit path to X2.EXE.")
 @handle_error
 def backend_status_cmd(explicit_exe: str | None) -> None:
-    """Check whether Altium Designer (`X2.EXE`) is installed and reachable."""
+    """Check whether Altium Designer (`X2.EXE`) is installed and running."""
     output(altium_backend.backend_status(explicit_exe))
 
 

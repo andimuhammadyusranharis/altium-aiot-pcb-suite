@@ -1,22 +1,19 @@
-# TEST.md — Test Plan for `cli-anything-altium`
+# TEST.md — Test Plan for `cli-anything-altium` (v0.2.0)
 
 ## 1. Test Inventory Plan
 
-- `test_core.py`: **36 unit & CLI integration tests** (100% self-contained, zero dependency on an installed Altium license; runs on Linux/macOS/Windows CI using authentic MS-CFB v3 OLE2 binary fixtures and ASCII fixtures).
-- `test_full_e2e.py`: **4 E2E environment & workflow tests** verifying `X2.EXE` AD24 backend resolution and end-to-end project/schematic/PCB/BOM/JLCPCB CSV audit workflows.
+- `test_core.py`: **58 unit & CLI integration tests** (100% self-contained, runs on Linux/macOS/Windows CI without an Altium license using authentic MS-CFB v3 OLE2 binary fixtures, ASCII fixtures, and simulated `X2.EXE` batch runners).
+- `test_full_e2e.py`: **5 E2E environment & workflow tests** verifying `X2.EXE` AD24 backend resolution, direct BOM + CPL JLCPCB generation, and DelphiScript/OutJob bundle emission on Windows.
 
 ## 2. Unit Test Plan (`test_core.py`)
 
-| Module | Coverage Focus | Planned Tests |
+| Module | Coverage Focus | Tests |
 | :--- | :--- | :---: |
-| `utils/ole_reader.py` | Pipe record parsing, `%UTF8%` override, 4-byte & `u16+u32` parameter blocks, coordinate unit conversions (`mm`, `mil`, `in`, internal `1e4` units), OLE2 container stream discovery | 8 |
-| `core/project.py` | `.PrjPcb` create/save/load, document classification, add/remove document, duplicate guard, parameter create/update, `.OutJob` output group inspection | 7 |
-| `core/schematic.py` | Authentic OLE2 `.SchDoc` & ASCII `.SchDoc` component/pin/power-port/net-label/footprint/LCSC extraction, multi-sheet BOM consolidation, `?` designator & missing footprint/LCSC warnings | 6 |
-| `core/pcb.py` | Authentic OLE2 `.PcbDoc` (`Board6`, `Components6`, `Nets6`, `Rules6`) & ASCII `.PcbDoc` dimensions (mm), `<=100x100mm` envelope check, copper layers, `<0603` hand-solder warnings, rules | 5 |
-| `core/session.py`, `export.py`, `verify.py`, `altium_backend.py` | Undo/redo checkpoints, `_locked_save_json`, JLCPCB 4-column BOM CSV, `.rpt` DRC parser, preflight DFM check, `X2.EXE` RunScript argv builder | 6 |
-| `altium_cli.py` | Click `CliRunner` `--json` end-to-end CLI subcommands (`project`, `schematic`, `pcb`, `bom`, `verify`, `session`, `backend`) | 4 |
-
-## 3. Realistic Workflow Scenarios
-
-1. **ESP32-S3 Sensor Node Pre-Fabrication Audit:**
-   - Open `.PrjPcb` -> inspect OLE2 `.SchDoc` & `.PcbDoc` -> run `verify preflight` -> extract consolidated BOM -> export `BOM_JLCPCB.csv` -> parse Altium `.rpt` DRC report.
+| `utils/ole_reader.py` | Pipe record parsing, `%UTF8%` override, 4-byte & `u16+u32` blocks, coordinate conversions, OLE2 container streams | 8 |
+| `core/project.py` | `.PrjPcb` create/save/load, document classification, add/remove document, parameter create/update, `.OutJob` inspection | 7 |
+| `core/schematic.py` | Authentic OLE2 `.SchDoc` & ASCII `.SchDoc` components/pins/nets/footprints/LCSC, multi-sheet BOM consolidation & warnings | 6 |
+| `core/pcb.py` | Authentic OLE2 `.PcbDoc` (`Board6`, `Components6`, `Nets6`, `Rules6`) & ASCII `.PcbDoc` dimensions, `<=100x100mm` envelope, `<0603` warnings, rules | 5 |
+| `core/session.py` & Phase 1 `verify`/`export` | Undo/redo checkpoints, `_locked_save_json`, JLCPCB BOM CSV, `.rpt` DRC parser, preflight check, `X2.EXE` argv builder | 6 |
+| **Phase 2:** `utils/delphiscript_gen.py` | Pascal string escaping & >100-char literal chunking, `.PrjScr` INI, `RunBatchERC`, `RunBatchDRC`, `RunBatchOutJob`, auto-`.OutJob` generator, bundle writer | 7 |
+| **Phase 2:** `core/export.py` & `verify.py` & `altium_backend.py` | Direct JLCPCB 5-column CPL CSV + rotation offsets + exclusions, Gerber/Drill `.zip` packager, ERC message classifier, `--emit-script-only` bundles, simulated `X2.EXE` ERC/DRC/Gerber execution & timeout guard | 11 |
+| `altium_cli.py` (Phase 1 + Phase 2) | Click `CliRunner` `--json` subcommands across `project`, `schematic`, `pcb`, `bom`, `verify` (`preflight`, `erc`, `drc`), `export` (`cpl-jlcpcb`, `gerber`, `pdf-schematic`, `zip-gerbers`), `backend` | 8 |

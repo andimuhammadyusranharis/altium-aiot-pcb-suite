@@ -8,7 +8,7 @@ README = Path("cli_anything/altium/README.md")
 
 setup(
     name="cli-anything-altium",
-    version="0.1.0",
+    version="0.2.0",
     description="Agent-native CLI harness for Altium Designer (.PrjPcb, .SchDoc, .PcbDoc, .OutJob, BOM, and AD24 backend)",
     long_description=README.read_text(encoding="utf-8") if README.exists() else "",
     long_description_content_type="text/markdown",
